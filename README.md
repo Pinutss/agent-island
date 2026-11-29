@@ -13,12 +13,15 @@ A Dynamic Island for every Claude Code session on your machine. A small pill sit
 - **Progress, 0 to 100 %.** Measured from the session's task list (TodoWrite, the desktop app's plan, TaskCreate/TaskUpdate) and shown as `3/7`; otherwise estimated from the turn's actions (marked `~`, capped at 90 %). 100 % only when the turn really ends. A thin line along the folded pill shows the average.
 - **Usage limits.** Your 5-hour and 7-day windows, with when they reset.
 - **Dev servers.** Ports held by node, python, bun and the like, named after what runs them (vite, next, uvicorn…). Click one to open it.
-- **A companion.** A pixel-art critter in ten outfits that hops when a session needs you.
+- **A companion.** A pixel-art critter in ten skins that hops when a session needs you. It earns outfits as you use it (bow tie, round glasses, scarf, flower crown, beanie, pumpkin hat, golden crown), waves hello, chirps when an agent needs you (tray menu: **Sounds**), and can be renamed with a click. The **Desktop pet** style keeps only the companion, standing on the taskbar with a badge.
+- **Go to a session.** The ↗ button, and **Go** on a session that just finished, brings its window forward: the terminal, editor or desktop app it runs in. Finish and request notifications do the same on click.
+- **Every agent, side by side.** Tabs filter sessions by agent; requests always show, whatever the tab. A **Connections** row shows each agent's state.
 - **Dark and light themes.** Anthracite dark by default, light, or follow Windows.
 - **Put it anywhere.** Drag the pill: the spots it can dock to light up, and it springs to the nearest. On the left or right edge it turns into a slim vertical pill, so it never covers your browser tabs.
-- **Grok Build too.** `adapters/grok/` relays Grok sessions through Grok's hooks (see below).
+- **Other coding agents.** Codex, GitHub Copilot CLI, OpenCode and Grok Build are wired automatically when installed (see below).
+- **Soft, rounded look.** Nunito, a rounded font bundled with the app (SIL OFL), so it renders the same offline.
 
-The island only steps in where Claude would have asked you anyway: your permission rules and mode (auto mode included) decide first. With the island closed, Claude Code behaves exactly as before.
+The island only steps in where Claude would have asked you anyway: your permission rules and mode (auto mode included) decide first. Sessions driven by a program (Agent SDK, `claude -p`, bots) keep their own permission handling and are only shown, marked "Bot"; set `CLAUDE_ISLAND_PERMISSIONS=off` to keep any session away from the island. With the island closed, Claude Code behaves exactly as before.
 
 ## How it works
 
@@ -58,15 +61,26 @@ Right-click the tray icon for the theme, the companion, notifications, the islan
 
 The interface is in English by default; switch to French from the tray menu (**Language**). Translations are welcome in `app/renderer/i18n.js`.
 
-## Grok Build
+## Other coding agents
 
-Copy `adapters/grok/agent-island.json` to `~/.grok/hooks/agent-island.json` and replace `<PATH>` with the absolute path of `adapters/grok`. Grok sessions then show up marked "Grok", with their prompt, current tool and an estimated progress. Grok's hooks can only refuse a call, never approve it: with `--gate=Bash` added to the `PreToolUse` command (and `"timeout": 95`), those calls are put to the island, which offers **Block** or **Let Grok decide**.
+At launch, then every 5 minutes, the island wires the agents installed on the machine (`app/agents.js`). Untick one in the tray menu (**Coding agents**) and the island takes its own entries away, leaving everything else untouched.
+
+| Agent | How | Requests |
+|---|---|---|
+| Codex | entries added to `~/.codex/hooks.json`, others kept, one `.island-backup` | **allow / deny from the island** |
+| GitHub Copilot CLI | `~/.copilot/hooks/agent-island.json` | shown, answered in Copilot |
+| OpenCode | plugin `~/.config/opencode/plugins/agent-island.js` | **allow / deny from the island** |
+| Grok Build (the `grok` CLI) | `~/.grok/hooks/agent-island.json`, only when the CLI is installed | shown, answered in Grok |
+| Grok Bot (desktop app) | nothing to wire: its bots run in xAI's cloud and share no events. Shown open or closed; a click opens it | — |
+| Cursor, Gemini, Windsurf, Kilo | detected only: their hooks live in shared settings | — |
+
+All go through `adapters/grok/island-hook.js --agent=<id>`, except OpenCode, which has its plugin (`adapters/opencode`). Codex asks once to trust new hooks (`/hooks`). A Codex session whose approvals go to its automatic reviewer (`approvals_reviewer = auto_review`) or that never asks (`approval_policy = never`) is left to Codex: its hook input does not say so, so the island reads it from the session's last recorded turn. With `--gate=Bash`, Grok's `PreToolUse` calls are put to the island, which offers **Block** or **Let Grok decide**.
 
 ## Develop
 
-- Hub and Grok adapter tests: `cd app && npm test`
+- Hub, agent and adapter tests: `cd app && npm test`
 - Plugin tests: `claude plugin test bridge`
-- `app/renderer/mascot.js` is generated from the mascot module of the Agent Flow plugin; regenerate it rather than editing it.
+- The companion (mascots, skins, outfits): `app/renderer/mascot.js` and `app/renderer/outfits.js`.
 
 ## License
 

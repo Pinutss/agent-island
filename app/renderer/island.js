@@ -1,4 +1,5 @@
 import { mascotSvg } from './mascot.js'
+import { OUTFITS, dressFor } from './outfits.js'
 import { agentName, translator } from './i18n.js'
 
 // The island's page. It draws the state the app sends and hands back decisions; every
@@ -13,6 +14,8 @@ let state = { sessions: [], permissions: [], companion: { skin: 0, name: 'Pixel'
 let t = translator('en')
 let hovering = false
 let dragging = false
+// The island's box as last sent to the app (reportRect).
+let sentRect = ''
 let serversOpen = false
 // The island tucks into a notch after a few quiet seconds, so it never sits on the tabs
 // or buttons under it; hovering it, a request or a session changing state brings it back.
@@ -27,11 +30,13 @@ root.innerHTML = `
     <div class="is-pet" data-part="pet"></div>
     <div class="is-bar-text" data-part="status"></div>
     <div class="is-chip" data-part="chip"></div>
+    <div class="is-pet-badge" data-part="badge"></div>
     <div class="is-glance"><div class="is-glance-fill"></div></div>
   </div>
   <div class="is-body"><div class="is-body-inner"><div class="is-content">
     <div class="is-head" data-part="head"></div>
     <div class="is-usage" data-part="usage"></div>
+    <div class="is-conn" data-part="conn"></div>
     <div data-part="perm"></div>
     <div class="is-section" data-part="servers-title"></div>
     <div data-part="servers"></div>
@@ -61,6 +66,7 @@ const ICONS = {
   moon: '<path d="M13 9.6A5.4 5.4 0 0 1 6.4 3a5.4 5.4 0 1 0 6.6 6.6Z"/>',
   chevron: '<path d="M4 6l4 4 4-4"/>',
   open: '<path d="M6 3.5H3.5v9h9V10M9 3h4v4M13 3 7.5 8.5"/>',
+  go: '<path d="M4.5 11.5 11.5 4.5M6 4.5h5.5V10"/>',
 }
 
 function icon(name, size = 14) {
@@ -114,7 +120,7 @@ function usage() {
 
 function sessionStatus(s) {
   if (s.isStale) return { dot: '', text: t('status.stale') }
-  if (justDone(s)) return s.outcome === 'done' ? { dot: 'is-done', text: t('status.done') } : { dot: 'is-idle', text: t('status.stopped') }
+  if (justDone(s)) return s.outcome === 'done' ? { dot: 'is-done', text: `${t('status.done')}${s.summary ? ` · ${s.summary}` : ''}` } : { dot: 'is-idle', text: t('status.stopped') }
   if (s.waiting > 0) return { dot: 'is-waiting', text: t('status.waiting') }
   if (s.phase === 'tool' && s.activity) return { dot: 'is-tool', text: activityText(s.activity) }
   if (s.phase === 'thinking') return { dot: 'is-thinking', text: t('status.thinking') }
@@ -161,32 +167,72 @@ function isBusy(s) {
   return !s.isStale && (s.phase !== 'idle' || s.waiting > 0 || (s.agents ?? []).some(a => a.phase === 'running'))
 }
 
+// From 9 pm to 7 am, an idle companion sleeps (with its night light from level 5).
+function isNight() {
+  const hour = new Date().getHours()
+
+  return hour >= 21 || hour < 7
+}
+
+function companionMood(working) {
+  if (working) return 'work'
+  if (isNight() || state.sessions.length === 0) return 'sleep'
+
+  return 'idle'
+}
+
+function companionSvg(mood, w, h) {
+  const pet = state.companion
+
+  return mascotSvg(pet.skin, mood, w, h, dressFor(pet.outfit))
+}
+
+// The session that finished last, while it is still shown as done.
+function lastFinished() {
+  return state.sessions.filter(s => justDone(s) && s.outcome === 'done').sort((a, b) => b.finishedAt - a.finishedAt)[0]
+}
+
+const goButton = (sessionId, withLabel) =>
+  `<button class="is-go" data-focus="${esc(sessionId)}" title="${t('go.tip')}" aria-label="${t('go.tip')}">${icon('go', 12)}${withLabel ? `<span>${t('go')}</span>` : ''}</button>`
+
+const canGo = sessionId => (state.sessions.find(s => s.sessionId === sessionId)?.pids ?? []).length > 0
+
 function drawBar() {
   const pending = state.permissions
   const live = state.sessions.filter(isBusy)
-  const pet = state.companion
-  const mood = pending.length ? 'work' : live.length ? 'work' : state.sessions.length ? 'idle' : 'sleep'
-  part('pet', mascotSvg(pet.skin, mood, 24, 23))
+  const petStyle = state.style === 'pet'
+  const mood = companionMood(pending.length > 0 || live.length > 0)
+  part('pet', petStyle ? companionSvg(mood, 46, 44) : companionSvg(mood, 24, 23))
   root.querySelector('[data-part="pet"]').classList.toggle('is-hop', pending.length > 0)
+  const finished = pending.length ? undefined : lastFinished()
+  root.classList.toggle('is-finished', Boolean(finished))
+  part('badge', pending.length ? `<b>${pending.length}</b>` : finished ? '<b>✓</b>' : live.length ? '<i></i>' : '')
 
   if (pending.length) {
     const first = pending[0]
     const what = t(first.type === 'question' ? 'bar.question' : first.type === 'plan' ? 'bar.plan' : 'bar.waiting')
     part('status', `<span class="is-warn">${what}</span> <span class="is-sub">· ${esc(first.project)}${pending.length > 1 ? ` · +${pending.length - 1}` : ''}</span>`)
+  } else if (finished) {
+    part('status', `<span class="is-ok">✓ ${esc(t('bar.finished', { project: finished.project }))}</span> <span class="is-sub">· ${esc(finished.summary || t('status.done'))}</span>`)
   } else if (live.length) {
-    part('status', `${t('bar.active', { n: live.length })} <span class="is-sub">· ${esc(sessionStatus(live[0]).text)}</span>`)
+    const shown = live.map(progressOf).filter(Boolean)
+    const mean = shown.length ? Math.round((shown.reduce((sum, p) => sum + Math.max(0, Math.min(1, p.value)), 0) / shown.length) * 100) : undefined
+    part('status', `${t('bar.active', { n: live.length })}${mean === undefined ? '' : ` <b class="is-pct-bar">${mean} %</b>`} <span class="is-sub">· ${esc(sessionStatus(live[0]).text)}</span>`)
   } else if (state.sessions.length) {
     part('status', `${t('bar.calm')} <span class="is-sub">· ${t('sessions', { n: state.sessions.length })}</span>`)
   } else {
     part('status', `<span class="is-sub">${t('bar.none')}</span>`)
   }
 
-  const { five } = usage()
+  const { five, week } = usage()
   const running = (state.servers ?? []).length
   part(
     'chip',
-    (running ? `<span class="is-srv" title="${t('chip.servers', { n: running })}">● ${running}</span>` : '') +
-      (five ? `5 h <b>${Math.round(five.percentUsed)} %</b>` : ''),
+    finished && canGo(finished.sessionId)
+      ? goButton(finished.sessionId, true)
+      : (running ? `<span class="is-srv" title="${t('chip.servers', { n: running })}">● ${running}</span>` : '') +
+          (five ? `5 h <b>${Math.round(five.percentUsed)} %</b>` : '') +
+          (week ? ` <span class="is-sub">·</span> ${t('chip.week')} <b>${Math.round(week.percentUsed)} %</b>` : ''),
   )
 }
 
@@ -272,8 +318,17 @@ function isComplete(r) {
   return Object.keys(answersFor(r)).length === (r.questions ?? []).length
 }
 
+// "Terminal", "VS Code", "Desktop"… for the session a request comes from.
+function hostOf(sessionId) {
+  const host = state.sessions.find(s => s.sessionId === sessionId)?.host
+
+  return host ? t(`host.${host}`) : ''
+}
+
 function cardHead(r, what, count) {
-  return `<div class="is-perm-head"><span class="is-badge">${esc(agentName(r.source))}</span><span>· ${esc(r.project)} · ${what}</span><span class="is-count">${t('q.count', { i: 1, n: count })}</span></div>`
+  const host = hostOf(r.sessionId)
+
+  return `<div class="is-perm-head"><span class="is-badge">${esc(agentName(r.source))}</span><span>· ${host ? `${esc(host)} · ` : ''}${esc(r.project)} · ${what}</span>${canGo(r.sessionId) ? goButton(r.sessionId, false) : ''}<span class="is-count">${t('q.count', { i: 1, n: count })}</span></div>`
 }
 
 function drawQuestion(r, count) {
@@ -342,9 +397,126 @@ function drawPlan(r, count) {
   </div>`
 }
 
+// ---- The companion: its name, its outfits, what the next level brings, its sounds.
+let renaming = false
+
+function nameField(pet) {
+  if (renaming) return `<input class="is-rename" data-rename-input maxlength="24" value="${esc(pet.name)}" aria-label="${t('pet.rename')}" />`
+
+  return `<button class="is-name${pet.level >= 10 ? ' is-gold' : ''}" data-rename title="${t('pet.rename')}">${esc(pet.name)}</button>`
+}
+
+const PERKS = [
+  { level: 3, key: 'perk.chirp' },
+  { level: 5, key: 'perk.night' },
+  { level: 10, key: 'perk.gold' },
+]
+
+function nextPerk(pet) {
+  const next = [...PERKS, ...OUTFITS.map(o => ({ level: o.level, key: `outfit.${o.id}` }))].filter(p => p.level > pet.level).sort((a, b) => a.level - b.level)[0]
+
+  return next ? ` <span class="is-perk">· ${t('perk.next', { name: t(next.key), level: next.level })}</span>` : ''
+}
+
+const OUTFIT_ICONS = { bow: '🎀', glasses: '👓', scarf: '🧣', flowers: '🌸', beanie: '🧶', pumpkin: '🎃', crown: '👑' }
+
+function outfitRow(pet) {
+  const button = (id, label, glyph, locked) =>
+    `<button class="is-outfit${(pet.outfit ?? '') === id ? ' is-on' : ''}${locked ? ' is-locked' : ''}" data-outfit="${id}" ${locked ? 'disabled' : ''} title="${esc(label)}" aria-label="${esc(label)}">${glyph}</button>`
+
+  return `<div class="is-outfits">${button('', t('outfit.none'), '∅', false)}${OUTFITS.map(o =>
+    button(o.id, o.level > pet.level ? t('outfit.locked', { name: t(`outfit.${o.id}`), level: o.level }) : t(`outfit.${o.id}`), OUTFIT_ICONS[o.id], o.level > pet.level),
+  ).join('')}</div>`
+}
+
+// Soft sounds: two notes when an agent needs you (from level 3), one when a turn ends.
+let audio
+function chime(notes, gain = 0.05) {
+  if (state.sounds === false) return
+  try {
+    audio ??= new AudioContext()
+    let at = audio.currentTime + 0.01
+    for (const freq of notes) {
+      const osc = audio.createOscillator()
+      const env = audio.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(freq, at)
+      env.gain.setValueAtTime(0, at)
+      env.gain.linearRampToValueAtTime(gain, at + 0.015)
+      env.gain.exponentialRampToValueAtTime(0.0001, at + 0.22)
+      osc.connect(env).connect(audio.destination)
+      osc.start(at)
+      osc.stop(at + 0.25)
+      at += 0.11
+    }
+  } catch {
+    // No audio here: the island stays quiet.
+  }
+}
+
+const heard = new Set()
+let heardOnce = false
+function hearChanges() {
+  const fresh = []
+  for (const p of state.permissions) if (!heard.has(p.id)) heard.add(p.id) || fresh.push('ask')
+  for (const s of state.sessions) {
+    const key = `${s.sessionId}:${s.finishedAt}`
+    if (justDone(s) && s.outcome === 'done' && !heard.has(key)) heard.add(key) || fresh.push('done')
+  }
+  // What was already there when the island started makes no sound.
+  if (!heardOnce) {
+    heardOnce = true
+
+    return
+  }
+  if (fresh.includes('ask') && state.companion.level >= 3) chime([880, 1318.5])
+  else if (fresh.includes('done')) chime([659.3], 0.035)
+}
+
+// A request the agent showed in its own window, which only it can answer (Grok): the
+// island points to it until the agent moves on.
+function drawNotice(r, count) {
+  const agent = agentName(r.source)
+
+  return `<div class="is-perm is-notice${entrance(r.id)}">
+    ${cardHead(r, t('notice.has'), count)}
+    <div class="is-perm-title">${esc(r.title || t('notice.title', { agent }))}</div>
+    <div class="is-plan-hint">${t('notice.hint', { agent })}</div>
+    ${canGo(r.sessionId) ? `<div class="is-actions"><button class="is-btn is-primary" data-focus="${esc(r.sessionId)}">${t('go.answer', { agent })}</button></div>` : ''}
+    <button class="is-link" data-decide="defer" data-id="${esc(r.id)}">${t('plan.hide')}</button>
+  </div>`
+}
+
 // A request's title in the island's language, from its key when the agent sent one.
 function permissionTitle(r) {
   return (r.titleKey && t(`perm.${r.titleKey}`, { arg: r.titleArg })) || r.title || ''
+}
+
+// One light per agent: green live, blue connected, amber installed but not wired, dimmed
+// when off or not installed.
+function drawConnections() {
+  const list = state.providers ?? []
+  if (!list.length) return part('conn', '')
+  part(
+    'conn',
+    `<span class="is-conn-title">${t('section.conn')}</span>${list
+      .map(p => {
+        const label = p.state === 'live' ? t('conn.live', { n: p.sessions }) : t(`conn.${p.state}`)
+        const tip = [
+          p.state === 'broken' ? t(`conn.tip.broken.${p.id}`) : p.openable ? t(`conn.tip.app.${p.state}`, { name: agentName(p.id) }) : t(`conn.tip.${p.state}`),
+          p.heardAt && p.state !== 'live' ? t('conn.tip.heard', { ago: ago(p.heardAt) }) : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
+
+        const inner = `<i></i><b>${esc(agentName(p.id))}</b><span>${esc(label)}</span>`
+
+        return p.openable
+          ? `<button class="is-conn-item is-${esc(p.state)} is-openable" data-open-agent="${esc(p.id)}" title="${esc(tip)}">${inner}</button>`
+          : `<span class="is-conn-item is-${esc(p.state)}" title="${esc(tip)}">${inner}</span>`
+      })
+      .join('')}`,
+  )
 }
 
 function drawPermission() {
@@ -353,6 +525,7 @@ function drawPermission() {
   const r = pending[0]
   if (r.type === 'question') return part('perm', drawQuestion(r, pending.length))
   if (r.type === 'plan') return part('perm', drawPlan(r, pending.length))
+  if (r.type === 'notice') return part('perm', drawNotice(r, pending.length))
   const agent = agentName(r.source)
   const who = r.agent ? ` · ${t('perm.subagent', { name: esc(r.agent) })}` : ''
   // An agent whose hooks can only refuse (Grok) gets Block and "let it decide".
@@ -366,7 +539,7 @@ function drawPermission() {
   part(
     'perm',
     `<div class="is-perm${entrance(r.id)}">
-      <div class="is-perm-head"><span class="is-badge">${esc(agent)}</span><span>· ${esc(r.project)}${who} · ${t('perm.asks')}</span><span class="is-count">${t('q.count', { i: 1, n: pending.length })}</span></div>
+      <div class="is-perm-head"><span class="is-badge">${esc(agent)}</span><span>· ${hostOf(r.sessionId) ? `${esc(hostOf(r.sessionId))} · ` : ''}${esc(r.project)}${who} · ${t('perm.asks')}</span>${canGo(r.sessionId) ? goButton(r.sessionId, false) : ''}<span class="is-count">${t('q.count', { i: 1, n: pending.length })}</span></div>
       <div class="is-perm-title">${esc(permissionTitle(r))}</div>
       ${r.file ? `<div class="is-perm-file">${esc(r.file)}</div>` : ''}
       <div class="is-code">${code(r)}</div>
@@ -402,9 +575,35 @@ function scheduleDoneExpiry() {
   if (left.length) doneTimer = setTimeout(render, Math.max(50, Math.min(...left) + 20))
 }
 
+// Sessions are shown by provider when more than one is connected. Requests are not:
+// every one of them shows above, whatever tab is open.
+const sourceOf = s => s.source ?? 'claude-code'
+let provider = (() => {
+  try {
+    return localStorage.getItem('island.provider') ?? 'all'
+  } catch {
+    return 'all'
+  }
+})()
+
+function providerTabs(shown) {
+  const sources = [...new Set(state.sessions.map(sourceOf))].sort((a, b) => (a === 'claude-code' ? -1 : b === 'claude-code' ? 1 : a.localeCompare(b)))
+  if (sources.length < 2) return ''
+  const asking = new Set(state.permissions.map(p => p.source ?? 'claude-code'))
+  const tab = (key, label, n, alert) =>
+    `<button class="is-tab${provider === key ? ' is-on' : ''}" data-provider="${esc(key)}">${esc(label)}<span class="is-tab-n">${n}</span>${alert ? '<i class="is-tab-alert"></i>' : ''}</button>`
+
+  return `<div class="is-tabs">${tab('all', t('tab.all'), shown.length, false)}${sources
+    .map(source => tab(source, agentName(source), shown.filter(s => sourceOf(s) === source).length, asking.has(source) && provider !== source && provider !== 'all'))
+    .join('')}</div>`
+}
+
 function drawSessions() {
-  part('sessions-title', t('section.sessions'))
-  const working = state.sessions.filter(s => isBusy(s) || justDone(s))
+  const all = state.sessions.filter(s => isBusy(s) || justDone(s))
+  const tabs = providerTabs(all)
+  if (!tabs) provider = 'all'
+  part('sessions-title', `<span>${t('section.sessions')}</span>${tabs}`)
+  const working = provider === 'all' ? all : all.filter(s => sourceOf(s) === provider)
   scheduleDoneExpiry()
   if (!working.length) {
     part('sessions', `<div class="is-empty">${t(state.sessions.length ? 'empty.idle' : 'empty.none')}</div>`)
@@ -423,13 +622,15 @@ function drawSessions() {
               .map(a => mascotSvg(a.skin, 'work', 20, 19))
               .join('')}<span class="is-n">${running.length}</span></span>`
           : ''
-        const source = s.source && s.source !== 'claude-code' ? `<span class="is-src">${esc(agentName(s.source))}</span>` : ''
+        const source =
+          (s.source && s.source !== 'claude-code' ? `<span class="is-src">${esc(agentName(s.source))}</span>` : '') +
+          (s.automated ? `<span class="is-src" title="${esc(t('tag.auto.tip'))}">${t('tag.auto')}</span>` : '')
 
         return `<div class="is-session${s.isStale ? ' is-stale' : ''}${justDone(s) ? ' is-finished' : ''}" data-session="${esc(s.sessionId)}">
           <div class="is-dot ${status.dot}"></div>
           <div class="is-s-title">${source}${esc(s.project)}${s.title ? ` <span>· ${esc(s.title)}</span>` : ''}</div>
-          <div class="is-s-meta">${esc(ago(s.updatedAt ?? Date.now()))}</div>
-          <div class="is-s-line"><span class="is-act">${esc(status.text)}</span>${agents}${s.model ? `<span class="is-model">${esc(modelName(s.model))}</span>` : ''}</div>
+          <div class="is-s-meta">${s.host ? `${esc(t(`host.${s.host}`))} · ` : ''}${esc(ago(s.updatedAt ?? Date.now()))}</div>
+          <div class="is-s-line"><span class="is-act">${esc(status.text)}</span>${agents}${s.model ? `<span class="is-model">${esc(modelName(s.model))}</span>` : ''}${(s.pids ?? []).length ? goButton(s.sessionId, false) : ''}</div>
           ${progressBar(s)}
         </div>`
       })
@@ -464,7 +665,8 @@ function render() {
     lastActivity = Date.now()
   }
   const quietFor = Date.now() - lastActivity
-  const tucked = state.tuck !== false && !hovering && !dragging && !pending && quietFor >= TUCK_AFTER_MS
+  document.body.classList.toggle('is-pet-style', state.style === 'pet')
+  const tucked = state.tuck !== false && state.style !== 'pet' && !hovering && !dragging && !pending && quietFor >= TUCK_AFTER_MS
   root.classList.toggle('is-tucked', tucked)
   clearTimeout(tuckTimer)
   if (!tucked && !hovering && !pending) tuckTimer = setTimeout(render, Math.max(50, TUCK_AFTER_MS - quietFor))
@@ -472,14 +674,17 @@ function render() {
   root.classList.toggle('is-open', (hovering && !dragging) || pending)
   root.classList.toggle('is-dragging', dragging)
   root.classList.toggle('is-alert', pending)
+  reportRect()
   drawBar()
 
   const pet = state.companion
   const light = state.theme === 'light'
+  const headMood = companionMood(pending || state.sessions.some(isBusy))
+  hearChanges()
   part(
     'head',
-    `<div class="is-pet${pending ? ' is-hop' : ''}">${mascotSvg(pet.skin, pending || state.sessions.some(isBusy) ? 'work' : 'idle', 56, 54)}</div>
-     <div class="is-head-text"><div class="is-name">${esc(pet.name)}</div><div class="is-level">${t('pet.level', { level: pet.level, n: pet.days })}</div></div>
+    `<div class="is-pet${pending ? ' is-hop' : ''}${headMood === 'sleep' && pet.level >= 5 ? ' is-night' : ''}">${companionSvg(headMood, 56, 54)}</div>
+     <div class="is-head-text">${nameField(pet)}<div class="is-level">${t('pet.level', { level: pet.level, n: pet.days })}${nextPerk(pet)}</div>${outfitRow(pet)}</div>
      <div class="is-seg">
        <button class="is-icon-btn" data-theme="${light ? 'dark' : 'light'}" title="${t(light ? 'theme.toDark' : 'theme.toLight')}" aria-label="${t(light ? 'theme.toDark' : 'theme.toLight')}">${icon(light ? 'moon' : 'sun')}</button>
        <i class="is-seg-gap"></i>
@@ -489,6 +694,7 @@ function render() {
   )
   const { five, week } = usage()
   part('usage', meter(t('meter.five'), five) + meter(t('meter.week'), week))
+  drawConnections()
   drawPermission()
   drawServers()
   drawSessions()
@@ -498,28 +704,57 @@ function render() {
   part('foot', t('foot', { n: state.sessions.length, busy }))
 }
 
-// Opens and folds the moment the pointer crosses the island's edge.
-// From the notch it opens only after a short dwell: a pointer passing over it on its way
-// to a tab is not caught, and its click goes through to the tab.
-const DWELL_MS = 300
-let dwell
-root.addEventListener('mouseenter', () => {
-  const open = () => {
+// Opens and folds the moment the pointer comes near or leaves, from the notch too. In
+// the app, the app follows the pointer (main.js, followPointer) and says so here; in a
+// plain browser page, the page's own mouse events do.
+function pointerNear(over) {
+  if (over) {
+    if (hovering) return
     hovering = true
-    api.hover(true)
     render()
+    wave()
+
+    return
   }
-  if (root.classList.contains('is-tucked')) dwell = setTimeout(open, DWELL_MS)
-  else open()
-})
-root.addEventListener('mouseleave', () => {
-  clearTimeout(dwell)
   if (dragging) return
-  hovering = false
+  // Leaving restarts the wait before the island tucks away, even after a drop.
   lastActivity = Date.now()
-  api.hover(false)
+  if (!hovering) return
+  hovering = false
   render()
-})
+}
+function wave() {
+  const pet = root.querySelector('.is-head .is-pet')
+  if (!pet || pet.classList.contains('is-waving')) return
+  pet.classList.add('is-waving')
+  setTimeout(() => pet.classList.remove('is-waving'), 1300)
+}
+
+if (api.onPointer) {
+  api.onPointer(pointerNear)
+} else {
+  root.addEventListener('mouseenter', () => pointerNear(true))
+  root.addEventListener('mouseleave', () => pointerNear(false))
+}
+
+// Tells the app where the island is, so it knows when the pointer is near it.
+function reportRect() {
+  if (!api.rect) return
+  const r = root.getBoundingClientRect()
+  const box = {
+    x: Math.round(r.x),
+    y: Math.round(r.y),
+    w: Math.round(r.width),
+    h: Math.round(r.height),
+    tucked: root.classList.contains('is-tucked'),
+    open: root.classList.contains('is-open'),
+    dragging,
+  }
+  const key = JSON.stringify(box)
+  if (key === sentRect) return
+  sentRect = key
+  api.rect(box)
+}
 
 // ---- Placement and dragging.
 // The window covers the screen and never moves: the island is placed in the page with a
@@ -556,6 +791,7 @@ function anchorBox(name, w, h) {
 function setPos(x, y, angle = 0) {
   pos = { x, y }
   root.style.transform = `translate3d(${x}px, ${y}px, 0) rotate(${angle}deg)`
+  reportRect()
 }
 
 // Anchored: re-placed whenever the island changes size (opening, folding, tucking).
@@ -714,6 +950,7 @@ addEventListener('pointerup', () => {
   const under = document.elementFromPoint(pointer.x, pointer.y)
   if (!under?.closest('#island')) {
     hovering = false
+    lastActivity = Date.now()
     api.hover(false)
   }
   render()
@@ -742,6 +979,25 @@ root.addEventListener('click', event => {
     if (request && isComplete(request)) api.decide(request.id, 'answer', answersFor(request))
   }
   if (target.dataset.port) api.openServer(Number(target.dataset.port))
+  if (target.dataset.focus) api.focusSession?.(target.dataset.focus)
+  if (target.dataset.openAgent) api.openAgent?.(target.dataset.openAgent)
+  if (target.dataset.outfit !== undefined) api.setCompanion({ outfit: target.dataset.outfit })
+  if (target.dataset.rename !== undefined) {
+    renaming = true
+    render()
+    const field = root.querySelector('[data-rename-input]')
+    field?.focus()
+    field?.select()
+  }
+  if (target.dataset.provider) {
+    provider = target.dataset.provider
+    try {
+      localStorage.setItem('island.provider', provider)
+    } catch {
+      // Remembered for this run only.
+    }
+    render()
+  }
   if (target.dataset.serversToggle) {
     serversOpen = !serversOpen
     render()
@@ -750,6 +1006,24 @@ root.addEventListener('click', event => {
   if (target.dataset.skin) {
     api.setCompanion({ skin: (state.companion.skin + Number(target.dataset.skin) + SKINS) % SKINS })
   }
+})
+
+function finishRename(save) {
+  const field = root.querySelector('[data-rename-input]')
+  if (!renaming || !field) return
+  renaming = false
+  const name = field.value.trim()
+  field.blur()
+  if (save && name && name !== state.companion.name) api.setCompanion({ name })
+  render()
+}
+root.addEventListener('keydown', event => {
+  if (!event.target.matches?.('[data-rename-input]')) return
+  if (event.key === 'Enter') finishRename(true)
+  if (event.key === 'Escape') finishRename(false)
+})
+root.addEventListener('focusout', event => {
+  if (event.target.matches?.('[data-rename-input]')) finishRename(true)
 })
 
 root.addEventListener('input', event => {
@@ -800,7 +1074,8 @@ function demoApi() {
       { port: 6006, pid: 22410, kind: 'storybook', project: 'checkout-app' },
       { port: 8080, pid: 7716, kind: 'http.server' },
     ],
-    companion: { skin: 0, name: 'Pixel', level: 3, days: 3 },
+    companion: { skin: 0, name: 'Clawd', level: 8, days: 8, outfit: params.get('outfit') ?? 'scarf' },
+    style: params.get('style') ?? 'attached',
     permissions: [
       ...(new URLSearchParams(location.search).has('plan')
         ? [
@@ -868,11 +1143,18 @@ function demoApi() {
         body: '-  if (token) return next()\n+  if (await verify(token)) return next()\n   res.status(401).end()',
       },
     ],
+    providers: [
+      { id: 'claude-code', state: 'live', sessions: 3 },
+      { id: 'grokbot', state: 'running', sessions: 0, openable: true },
+      { id: 'codex', state: 'ready', sessions: 0 },
+      { id: 'opencode', state: 'ready', sessions: 0 },
+      { id: 'cursor', state: 'detected', sessions: 0 },
+    ],
     sessions: [
-      { sessionId: 'a', project: 'checkout-app', title: 'Ajouter le mode sombre', phase: 'tool', waiting: 1, model: 'claude-opus-5-5', updatedAt: now, progress: { value: 3.4 / 7, measured: true, done: 3, total: 7 }, activity: { icon: '✏️', key: 'edit', arg: 'theme.ts', label: 'Editing theme.ts' }, agents: [{ skin: 1, phase: 'running' }, { skin: 2, phase: 'running' }], rateLimits: [{ kind: 'five_hour', percentUsed: 41, resetsAt: new Date(now + 2 * 3600e3).toISOString() }, { kind: 'seven_day', percentUsed: 18, resetsAt: new Date(now + 4 * 86400e3).toISOString() }] },
-      { sessionId: 'b', project: 'checkout-app', title: 'Écrire les tests du paiement', phase: 'tool', waiting: 0, model: 'claude-sonnet-5-5', updatedAt: now - 12 * 60e3, progress: { value: 0.62, measured: false }, activity: { icon: '⌨️', key: 'bash', arg: 'npm test', label: '$ npm test' }, agents: [] },
-      { sessionId: 'g', source: 'grok', project: 'api', title: 'Fix the payment tests', phase: 'tool', waiting: 0, model: 'grok-4.7', updatedAt: now - 40e3, actions: 5, activity: { icon: '⌨️', key: 'bash', arg: 'pytest -q' }, agents: [] },
-      { sessionId: 'c', project: 'site-web', title: 'Convertir les images', phase: 'idle', waiting: 0, model: 'claude-haiku-5-5', updatedAt: now - 3e3, finishedAt: now - 1e3, outcome: 'done', progress: { value: 0.97, measured: true, done: 4, total: 4 }, agents: [] },
+      { sessionId: 'a', project: 'checkout-app', title: 'Ajouter le mode sombre', host: 'vscode', pids: [1], phase: 'tool', waiting: 1, model: 'claude-opus-5-5', updatedAt: now, progress: { value: 3.4 / 7, measured: true, done: 3, total: 7 }, activity: { icon: '✏️', key: 'edit', arg: 'theme.ts', label: 'Editing theme.ts' }, agents: [{ skin: 1, phase: 'running' }, { skin: 2, phase: 'running' }], rateLimits: [{ kind: 'five_hour', percentUsed: 41, resetsAt: new Date(now + 2 * 3600e3).toISOString() }, { kind: 'seven_day', percentUsed: 18, resetsAt: new Date(now + 4 * 86400e3).toISOString() }] },
+      { sessionId: 'b', project: 'checkout-app', title: 'Écrire les tests du paiement', host: 'terminal', pids: [2], phase: 'tool', waiting: 0, model: 'claude-sonnet-5-5', updatedAt: now - 12 * 60e3, progress: { value: 0.62, measured: false }, activity: { icon: '⌨️', key: 'bash', arg: 'npm test', label: '$ npm test' }, agents: [] },
+      { sessionId: 'g', source: 'codex', project: 'api', title: 'Fix the payment tests', host: 'terminal', phase: 'tool', waiting: 0, model: 'gpt-5-codex', updatedAt: now - 40e3, actions: 5, activity: { icon: '⌨️', key: 'bash', arg: 'pytest -q' }, agents: [] },
+      { sessionId: 'c', project: 'site-web', title: 'Convertir les images', host: 'desktop', pids: [3], summary: 'Images converties en WebP : la page d’accueil pèse 61 % de moins.', phase: 'idle', waiting: 0, model: 'claude-haiku-5-5', updatedAt: now - 3e3, finishedAt: now - 1e3, outcome: 'done', progress: { value: 0.97, measured: true, done: 4, total: 4 }, agents: [] },
     ],
   }
 

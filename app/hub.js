@@ -63,6 +63,8 @@ function send(res, status, body) {
 function createHub({ token, onChange = () => {}, log = () => {}, now = () => Date.now() }) {
   const sessions = new Map()
   const permissions = new Map()
+  // When each agent (claude-code, grok…) last spoke to the hub, ended sessions included.
+  const heard = {}
 
   function snapshot() {
     const at = now()
@@ -78,6 +80,7 @@ function createHub({ token, onChange = () => {}, log = () => {}, now = () => Dat
         .filter(p => p.decision === undefined)
         .map(p => ({ ...p.request, createdAt: p.createdAt }))
         .sort((a, b) => a.createdAt - b.createdAt),
+      heard: { ...heard },
     }
   }
 
@@ -137,6 +140,7 @@ function createHub({ token, onChange = () => {}, log = () => {}, now = () => Dat
       // `tick: 'action'` counts one more action in the turn, for adapters that keep no state.
       if (tick === 'action') fields.actions = (fields.actions ?? existing.actions ?? 0) + 1
       sessions.set(body.sessionId, { ...existing, ...fields, seenAt: now() })
+      heard[fields.source ?? existing.source ?? 'claude-code'] = now()
       changed()
 
       return send(res, 204)

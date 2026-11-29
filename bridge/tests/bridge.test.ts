@@ -5,11 +5,11 @@ type Sent = { url: string; method: string; body: unknown }
 
 // Nothing sits beneath the plugin: these hooks stand for the engine, and `http.fetch`
 // stands for the island's hub.
-function engine(on: On, island: { answer?: string; answers?: Record<string, string>; present?: boolean }) {
+function engine(on: On, island: { answer?: string; answers?: Record<string, string>; present?: boolean; env?: Record<string, string> }) {
   const clock = mock.clock(on)
   const sent: Sent[] = []
   let polls = 0
-  on('env.get', (_, e) => ({ value: e.name === 'USERPROFILE' ? 'C:/Users/test' : undefined }))
+  on('env.get', (_, e) => ({ value: e.name === 'USERPROFILE' ? 'C:/Users/test' : island.env?.[e.name] }))
   on('fs.read', () => {
     if (island.present === false) throw new Error('ENOENT')
 
@@ -196,8 +196,34 @@ test('with no island answering, a new session opens it from its launch file, det
   await $.session.start({ cwd: 'C:/dev/checkout-app', surface: 'desktop', isInteractive: true })
   await clock.advance(100)
 
-  expect(ran.length).toBe(1)
-  expect(ran[0]?.argv[0]).toBe('powershell.exe')
-  expect(ran[0]?.argv.join(' ')).toContain('Win32_Process')
-  expect(ran[0]?.env).toEqual({ ISLAND_LAUNCH: 'C:/Users/test/.claude/island/launch.json' })
+  const wake = ran.filter(r => r.argv.join(' ').includes('MethodName Create'))
+  expect(wake.length).toBe(1)
+  expect(wake[0]?.argv[0]).toBe('powershell.exe')
+  expect(wake[0]?.env).toEqual({ ISLAND_LAUNCH: 'C:/Users/test/.claude/island/launch.json' })
+})
+
+test('a session a program drives (SDK, -p) keeps its own permission handling', async ($, on) => {
+  const { sent } = engine(on, { answer: 'deny', env: { CLAUDE_CODE_ENTRYPOINT: 'sdk-ts' } })
+  await $.session.start({ cwd: 'C:/dev/openbot', surface: null, isInteractive: false })
+  expect((await $.classic.PermissionRequest(EDIT)).decision).toBeUndefined()
+  expect(sent.some(s => s.url.endsWith('/v1/permission'))).toBe(false)
+})
+
+test('a desktop app session, run through the SDK too, still asks the island', async ($, on) => {
+  engine(on, { answer: 'allow', env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' } })
+  await $.session.start({ cwd: 'C:/dev/checkout-app', surface: null, isInteractive: false })
+  expect((await $.classic.PermissionRequest(EDIT)).decision).toEqual({ behavior: 'allow' })
+})
+
+test('a session says where it runs, which processes hold its window, and how its turn ended', async ($, on) => {
+  const { clock, sent } = engine(on, { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode', OS: 'Windows_NT' } })
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '4120,3380,2210\r\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  await $.session.start({ cwd: 'C:/dev/checkout-app', surface: null, isInteractive: false })
+  await $.turn.start({ text: 'Write the tests', turnId: 't1' } as never)
+  await $.turn.complete({ answer: '## Done\n\n8 tests pass.', durationMs: 10, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+  await clock.advance(1000)
+
+  expect(lastPush(sent)).toMatchObject({ host: 'vscode', pids: [4120, 3380, 2210], summary: 'Done', outcome: 'done' })
 })
