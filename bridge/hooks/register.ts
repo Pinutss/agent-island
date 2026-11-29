@@ -19,6 +19,9 @@ const DECISION_TIMEOUT_MS = 90_000
 // At most one attempt to open the island per this long, per session.
 const WAKE_RETRY_MS = 5 * 60_000
 const WAKE_SETTLE_MS = 4000
+// Hosts where a person answers the permission dialog. Any other session (the SDK, a
+// `-p` run: a bot driving Claude) keeps its own permission handling, untouched.
+const PERSON_ENTRYPOINT = /desktop|vscode|jetbrains|ide|web/i
 const SKIN_BY_TYPE: Record<string, number> = { Explore: 1, Plan: 2, 'general-purpose': 3, teammate: 4 }
 
 type Hub = { url: string; token: string }
@@ -45,6 +48,14 @@ type Session = {
   waiting: number
   agents: AgentRow[]
   rateLimits: SessionRateLimit[]
+  // Driven by a program, not a person: shown, but its requests are left to it.
+  automated?: boolean
+  // Where it runs (terminal, desktop, vscode, jetbrains, sdk), and the process ids from
+  // this session's engine up: the island brings the nearest one with a window forward.
+  host?: string
+  pids?: number[]
+  // The first line of the last answer, shown when the turn ends.
+  summary?: string | null
   // 0 to 1 for the current task (progress.ts); finishedAt marks the turn's end.
   progress?: Progress
   finishedAt?: number | null
@@ -61,6 +72,51 @@ let requestSeq = 0
 let hubLookup: Promise<Hub | undefined> | undefined
 let tracker = newTracker()
 let wokeAt = -WAKE_RETRY_MS
+let automated = false
+
+// A person is at this session when it runs in the REPL or in an app or editor; a bot
+// drives it otherwise. CLAUDE_ISLAND_PERMISSIONS=off leaves any session's requests alone.
+function hostOf(entrypoint: string, isInteractive: boolean): string {
+  if (/desktop/i.test(entrypoint)) return 'desktop'
+  if (/vscode/i.test(entrypoint)) return 'vscode'
+  if (/jetbrains|intellij/i.test(entrypoint)) return 'jetbrains'
+
+  return isInteractive ? 'terminal' : 'sdk'
+}
+
+const SUMMARY_MAX = 140
+
+function firstLine(text: string): string {
+  const line = text.split('\n').map(l => l.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) ?? ''
+
+  return line.length > SUMMARY_MAX ? `${line.slice(0, SUMMARY_MAX - 1)}…` : line
+}
+
+// The engine's process and its ancestors (shell, terminal, editor or app), read once in
+// the background: what the island needs to bring this session's window forward.
+const WINDOWS_PIDS =
+  '$all = @{}; Get-CimInstance Win32_Process | ForEach-Object { $all[[int]$_.ProcessId] = [int]$_.ParentProcessId }; ' +
+  '$p = $all[[int]$PID]; $out = @(); for ($i = 0; $i -lt 8 -and $p; $i++) { $out += $p; $p = $all[$p] }; $out -join ","'
+const UNIX_PIDS = 'p=$PPID; for i in 1 2 3 4 5 6 7 8; do echo $p; p=$(ps -o ppid= -p $p | tr -d " "); [ -z "$p" ] && break; [ "$p" = 1 ] && break; done'
+
+async function processChain($: EngineInterface): Promise<number[]> {
+  const windows = (await $.env.get('OS')) === 'Windows_NT'
+  const run = windows
+    ? await $.process.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_PIDS], { timeoutMs: 20_000 })
+    : await $.process.run(['/bin/sh', '-c', UNIX_PIDS], { timeoutMs: 5000 })
+
+  return run.stdout
+    .split(/[\s,]+/)
+    .map(Number)
+    .filter(n => Number.isInteger(n) && n > 1)
+}
+
+async function drivenByProgram($: EngineInterface, isInteractive: boolean): Promise<boolean> {
+  if ((await $.env.get('CLAUDE_ISLAND_PERMISSIONS')) === 'off') return true
+  if (isInteractive) return false
+
+  return !PERSON_ENTRYPOINT.test((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) ?? '')
+}
 
 // Calls made while a lookup runs wait for it rather than concluding there is no island.
 async function findHub($: EngineInterface): Promise<Hub | undefined> {
@@ -277,7 +333,17 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     session = undefined
     tracker = newTracker()
-    await ensure($, e.cwd)
+    automated = await drivenByProgram($, e.isInteractive)
+    const s = await ensure($, e.cwd)
+    s.automated = automated
+    s.host = hostOf((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) ?? '', e.isInteractive)
+    void processChain($)
+      .then(pids => {
+        if (pids.length === 0) return
+        s.pids = pids
+        schedule($)
+      })
+      .catch(() => undefined)
     beatTimer ??= $.clock.every(BEAT_MS, () => void beat($))
     // Never in the way of the session: a failure here only means no island.
     void wakeIsland($).then(() => push($)).catch(() => undefined)
@@ -310,6 +376,7 @@ export const register: Register = on => {
       // null, not undefined: the hub merges what it gets, and JSON drops undefined.
       s.finishedAt = null
       s.outcome = null
+      s.summary = null
       startTurn(tracker)
       schedule($)
     }
@@ -360,7 +427,7 @@ export const register: Register = on => {
   on('tool.call', { tool: /^(?!(?:Agent|Task|Workflow)$)/ }, async ($, e, next) => {
     // A question for the person goes to the island first; its answer is the tool's
     // result. No island, no answer in time, or "answer in Claude": the usual dialog.
-    if (e.tool === 'AskUserQuestion') {
+    if (e.tool === 'AskUserQuestion' && !automated) {
       const answer = await askIsland($, next.signal, {
         type: 'question',
         tool: 'AskUserQuestion',
@@ -394,7 +461,8 @@ export const register: Register = on => {
     }
     // A plan waits for the person's approval, which only Claude's own dialog can give: the
     // island shows the plan while that dialog is up and drops it once it is answered.
-    if (e.tool === 'ExitPlanMode') return showPlan($, e, next)
+    if (e.tool === 'ExitPlanMode' && !automated) return showPlan($, e, next)
+    if (e.tool === 'AskUserQuestion' || e.tool === 'ExitPlanMode') return next(e)
     const s = await ensure($)
     const act = describeTool(String(e.tool), e as unknown as Record<string, unknown>)
     const row = e.agentId === undefined ? undefined : agentRow(s, e.agentId)
@@ -423,6 +491,7 @@ export const register: Register = on => {
       s.activity = undefined
       s.finishedAt = await $.clock.now()
       s.outcome = e.reason === 'answer' ? 'done' : 'stopped'
+      s.summary = e.reason === 'answer' ? firstLine(e.answer) || null : null
     } else {
       const row = agentRow(s, e.agentId)
       if (row) row.phase = e.reason === 'answer' ? 'done' : 'failed'
@@ -449,6 +518,8 @@ export const register: Register = on => {
     // A question that reached the dialog was already put to the island and sent back;
     // a plan can only be approved in Claude, and the island shows it on its own.
     if (e.tool_name === 'AskUserQuestion' || e.tool_name === 'ExitPlanMode') return next(e)
+    // A bot's session answers its own requests (often by allowing them): no toll here.
+    if (automated) return next(e)
     const s = await ensure($)
     const agent = e.agent_id ? agentRow(s, e.agent_id) : undefined
     const answer = await askIsland($, next.signal, {

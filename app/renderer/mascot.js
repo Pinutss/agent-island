@@ -1,6 +1,4 @@
-// Built from agent-flow/hooks/mascot.ts (the Agent Flow mod's mascots); rebuild rather than edit.
-
-// ../../agent-flow/hooks/board.ts
+// The companion's mascots and skins (first drawn for the old Agent Flow mod).
 var SKINS = [
   { name: "Classique", body: "#D97757", dark: "#A8553A" },
   { name: "Explorateur", body: "#2FA89B", dark: "#1F7A70" },
@@ -20,7 +18,6 @@ function isLive(phase) {
   return phase === "starting" || phase === "thinking" || phase === "tool";
 }
 
-// ../../agent-flow/hooks/mascot.ts
 var INK = "#2A1A12";
 function frame(width, height) {
   return `width="${width}" height="${height}" style="display:block"`;
@@ -126,7 +123,7 @@ function effects(mood) {
       return "";
   }
 }
-function mascotSvg(skinIndex, mood, width, height) {
+function mascotSvg(skinIndex, mood, width, height, dress = {}) {
   const skin = skinOf(Math.max(0, skinIndex));
   const working = mood === "work";
   const legs = [8, 16, 24, 32].map((lx, i) => `<rect x="${lx}" y="31" width="4" height="8" fill="${skin.body}"${working ? ` class="${i % 2 ? "legB" : "legA"}"` : ""}/>`).join("");
@@ -134,7 +131,7 @@ function mascotSvg(skinIndex, mood, width, height) {
   const body = `<rect x="4" y="12" width="36" height="20" rx="1.5" fill="${skin.body}"/><rect x="4" y="28" width="36" height="4" fill="${skin.dark}" opacity=".35"/><rect x="6" y="13.5" width="10" height="2" fill="#fff" opacity=".22"/>`;
   const motion = working ? "bob" : "br";
   const reaction = mood === "done" ? ' class="hop"' : mood === "fail" ? ' class="shake"' : "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" ${frame(width, height)} viewBox="-10 -18 64 62"><style>${CSS}</style><ellipse class="shadow" cx="22" cy="40" rx="17" ry="2.6"/><g class="${mood === "fail" || mood === "sleep" ? "gray" : ""}"><g${reaction}><g>${legs}</g><g class="${motion}">${arms}${body}${eyes(mood)}${accessory(skinIndex, mood)}</g></g></g>${effects(mood)}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" ${frame(width, height)} viewBox="-10 -18 64 62"><style>${CSS}</style><ellipse class="shadow" cx="22" cy="40" rx="17" ry="2.6"/><g class="${mood === "fail" || mood === "sleep" ? "gray" : ""}"><g${reaction}><g>${legs}</g><g class="${motion}">${arms}${body}${eyes(mood)}${dress.bare ? "" : accessory(skinIndex, mood)}${dress.svg ?? ""}</g></g></g>${effects(mood)}</svg>`;
 }
 function logoSvg(isLive2, size) {
   const rays = Array.from({ length: 12 }, (_, i) => {

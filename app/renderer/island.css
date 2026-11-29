@@ -96,8 +96,8 @@ body {
   max-width: 456px;
   border-radius: 0 0 28px 28px;
   transition:
-    width 0.26s cubic-bezier(0.2, 0.9, 0.2, 1),
-    border-radius 0.26s,
+    width 0.2s cubic-bezier(0.2, 0.9, 0.2, 1),
+    border-radius 0.2s,
     background 0.2s,
     box-shadow 0.3s;
 }
@@ -199,7 +199,7 @@ body {
 }
 .is-open .is-body {
   grid-template-rows: 1fr;
-  transition: grid-template-rows 0.28s cubic-bezier(0.2, 0.9, 0.2, 1);
+  transition: grid-template-rows 0.22s cubic-bezier(0.2, 0.9, 0.2, 1);
 }
 .is-body-inner {
   min-height: 0;
@@ -1166,4 +1166,567 @@ body.is-light .is-slot {
 }
 .is-session.is-finished {
   border-color: color-mix(in srgb, var(--green) 45%, var(--line));
+}
+
+/* Provider tabs beside the sessions title, when more than one agent is connected. */
+[data-part='sessions-title'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.is-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.is-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.is-tab:hover {
+  color: var(--ink);
+}
+.is-tab.is-on {
+  background: var(--hover);
+  color: var(--ink);
+}
+.is-tab-n {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+.is-tab-alert {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+
+/* Connections: one light per agent. */
+.is-conn:empty {
+  display: none;
+}
+.is-conn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.is-conn-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--faint);
+  text-transform: uppercase;
+  margin-right: 2px;
+}
+.is-conn-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px 4px 8px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+  cursor: default;
+}
+.is-conn-item b {
+  color: var(--ink);
+  font-weight: 650;
+}
+.is-conn-item i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.is-conn-item.is-live i {
+  background: var(--green);
+  animation: is-conn-pulse 2s ease-in-out infinite;
+}
+.is-conn-item.is-ready i {
+  background: var(--primary-bg, #5865f2);
+}
+.is-conn-item.is-broken i {
+  background: var(--amber);
+}
+.is-conn-item.is-missing,
+.is-conn-item.is-detected,
+.is-conn-item.is-off {
+  opacity: 0.6;
+}
+@keyframes is-conn-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 0%, transparent);
+  }
+}
+
+/* Go: brings a session's window forward. */
+.is-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--hover);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.is-go:hover {
+  background: var(--primary-bg, #5865f2);
+  border-color: transparent;
+  color: #fff;
+}
+.is-perm-head .is-go {
+  margin-left: auto;
+  height: 20px;
+}
+.is-perm-head .is-go + .is-count {
+  margin-left: 8px;
+}
+.is-chip .is-go {
+  height: 22px;
+  background: var(--green);
+  border-color: transparent;
+  color: #0b2a1a;
+}
+
+/* A finished session in the pill. */
+.is-ok {
+  color: var(--green);
+}
+.is-pct-bar {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The companion: name to rename, golden at level 10, outfits, night light, wave. */
+.is-name {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+  cursor: text;
+}
+.is-name.is-gold {
+  background: linear-gradient(90deg, #f7c948, #ffe9a3 45%, #e0a526);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.is-rename {
+  width: 150px;
+  padding: 2px 6px;
+  border: 1px solid var(--primary-bg, #5865f2);
+  border-radius: 6px;
+  background: var(--code);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  outline: none;
+}
+.is-perk {
+  color: var(--faint);
+}
+.is-outfits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 6px;
+}
+.is-outfit {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, transform 0.12s;
+}
+.is-outfit:hover:not(:disabled) {
+  background: var(--hover);
+  transform: translateY(-1px);
+}
+.is-outfit.is-on {
+  border-color: var(--primary-bg, #5865f2);
+  background: color-mix(in srgb, var(--primary-bg, #5865f2) 18%, var(--panel));
+}
+.is-outfit.is-locked {
+  filter: grayscale(1);
+  opacity: 0.35;
+  cursor: default;
+}
+.is-head .is-pet {
+  position: relative;
+}
+.is-head .is-pet.is-night::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 214, 120, 0.32), transparent 65%);
+  animation: is-night 3.2s ease-in-out infinite;
+}
+@keyframes is-night {
+  50% {
+    opacity: 0.55;
+  }
+}
+.is-head .is-pet.is-waving::after {
+  content: '👋';
+  position: absolute;
+  right: -8px;
+  top: -2px;
+  font-size: 16px;
+  transform-origin: 70% 80%;
+  animation: is-wave 1.2s ease-in-out both;
+}
+@keyframes is-wave {
+  0% {
+    opacity: 0;
+    transform: scale(0.4) rotate(0);
+  }
+  20% {
+    opacity: 1;
+    transform: scale(1) rotate(-14deg);
+  }
+  40% {
+    transform: rotate(14deg);
+  }
+  60% {
+    transform: rotate(-10deg);
+  }
+  80% {
+    opacity: 1;
+    transform: rotate(8deg);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(0);
+  }
+}
+
+/* Desktop companion: folded, only the companion, standing on the taskbar. */
+.is-pet-badge {
+  display: none;
+}
+.is-pet-style .is-island:not(.is-open):not(.is-dragging) {
+  width: auto;
+  min-width: 0;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.is-pet-style .is-island:not(.is-open):not(.is-dragging) .is-bar {
+  position: relative;
+  height: auto;
+  padding: 2px 6px 0;
+}
+.is-pet-style .is-island:not(.is-open):not(.is-dragging) :is(.is-bar-text, .is-chip, .is-glance) {
+  display: none;
+}
+.is-pet-style .is-island:not(.is-open):not(.is-dragging) .is-pet-badge {
+  display: grid;
+  position: absolute;
+  top: 0;
+  right: 0;
+  place-items: center;
+}
+.is-pet-badge:empty {
+  display: none !important;
+}
+.is-pet-badge b {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--amber);
+  color: #2a1a00;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 2px 6px var(--shadow);
+}
+.is-finished .is-pet-badge b {
+  background: var(--green);
+  color: #0b2a1a;
+}
+.is-pet-badge i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--claude);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+/* ---- Soft layer: a rounded typeface, rounder shapes, lighter lines and shadows. ----
+   Nunito (SIL OFL, fonts/Nunito-OFL.txt) is bundled, so it looks the same offline. */
+@font-face {
+  font-family: 'Nunito';
+  src: url('fonts/nunito-latin-wght-normal.woff2') format('woff2');
+  font-weight: 200 1000;
+  font-display: block;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Nunito';
+  src: url('fonts/nunito-latin-ext-wght-normal.woff2') format('woff2');
+  font-weight: 200 1000;
+  font-display: block;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  --bg: #2a2b30;
+  --edge: rgba(255, 255, 255, 0.06);
+  --shadow: rgba(0, 0, 0, 0.38);
+  --ink: #eef0f4;
+  --muted: #b3b8c2;
+  --faint: #8d94a0;
+  --line: rgba(255, 255, 255, 0.07);
+  --panel: rgba(255, 255, 255, 0.045);
+  --hover: rgba(255, 255, 255, 0.08);
+  --track: rgba(255, 255, 255, 0.09);
+  --code: rgba(0, 0, 0, 0.22);
+  --primary-bg: #6d7bff;
+  --green: #4fdc9a;
+  --amber: #f7bd5c;
+  --claude: #e8916d;
+  --soft: cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+body.is-light {
+  --bg: #fbfaf8;
+  --edge: rgba(0, 0, 0, 0.06);
+  --shadow: rgba(60, 45, 30, 0.16);
+  --line: rgba(0, 0, 0, 0.06);
+  --panel: rgba(0, 0, 0, 0.028);
+  --hover: rgba(0, 0, 0, 0.055);
+  --track: rgba(0, 0, 0, 0.07);
+  --code: rgba(0, 0, 0, 0.035);
+  --primary-bg: #2a2723;
+}
+
+html,
+body,
+button,
+input {
+  font-family: 'Nunito', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  font-optical-sizing: auto;
+}
+body {
+  letter-spacing: 0.005em;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* The island: rounder, with a soft lifted shadow instead of a hard edge. */
+.is-island {
+  border-radius: 0 0 26px 26px;
+  border-color: var(--edge);
+  box-shadow:
+    0 14px 40px -10px var(--shadow),
+    0 2px 6px rgba(0, 0, 0, 0.1);
+}
+.is-island.is-open {
+  border-radius: 0 0 32px 32px;
+}
+.is-floating .is-island,
+.is-floating .is-island.is-open {
+  border-radius: 26px;
+}
+.is-at-bottom .is-island {
+  border-radius: 26px 26px 0 0;
+}
+.is-at-bottom .is-island.is-open {
+  border-radius: 32px 32px 0 0;
+}
+.is-bar-text {
+  font-weight: 700;
+  font-size: 12.5px;
+}
+.is-chip {
+  font-weight: 600;
+}
+
+/* Cards and chips: one family of rounded shapes. */
+.is-session,
+.is-meter,
+.is-perm {
+  border-radius: 18px;
+  border-color: var(--line);
+}
+.is-session {
+  padding: 11px 12px;
+  transition: background 0.2s var(--soft);
+}
+.is-session:hover {
+  background: var(--hover);
+}
+.is-server,
+.is-conn-item,
+.is-src,
+.is-model,
+.is-badge {
+  border-radius: 999px;
+}
+.is-btn {
+  border-radius: 13px;
+  font-weight: 700;
+  transition:
+    background 0.18s var(--soft),
+    transform 0.18s var(--soft),
+    box-shadow 0.18s var(--soft);
+}
+.is-btn:hover {
+  transform: translateY(-1px);
+}
+.is-btn:active {
+  transform: translateY(0) scale(0.98);
+}
+.is-icon-btn,
+.is-go {
+  border-radius: 10px;
+}
+.is-seg,
+.is-tabs {
+  border-radius: 14px;
+}
+.is-tab {
+  border-radius: 11px;
+}
+.is-outfit {
+  border-radius: 10px;
+}
+
+/* Titles in plain words, not shouted capitals. */
+.is-section,
+.is-conn-title {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--faint);
+}
+.is-name {
+  font-weight: 800;
+  font-size: 15px;
+}
+.is-s-title {
+  font-weight: 750;
+}
+
+/* What a session does reads as words, not as code. */
+.is-s-line .is-act,
+.is-server b,
+.is-srv-row b {
+  font-family: inherit;
+  font-weight: 600;
+}
+.is-server b,
+.is-srv-row b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+}
+.is-code,
+.is-perm-file,
+.is-plan-body code {
+  font-family: 'Cascadia Mono', 'Cascadia Code', Consolas, monospace;
+  border-radius: 12px;
+}
+
+/* Progress: a little thicker, fully rounded, softly lit. */
+.is-track {
+  height: 6px;
+  border-radius: 999px;
+}
+.is-fill {
+  border-radius: 999px;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--claude) 35%, transparent);
+}
+.is-progress.is-full .is-fill {
+  box-shadow: 0 0 8px color-mix(in srgb, var(--green) 40%, transparent);
+}
+.is-glance {
+  height: 3px;
+}
+
+/* Status lights: smaller glows. */
+.is-dot.is-tool,
+.is-dot.is-thinking,
+.is-dot.is-done {
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 0%, transparent);
+}
+.is-dot.is-tool {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--claude) 22%, transparent);
+}
+.is-dot.is-thinking {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--violet) 22%, transparent);
+}
+.is-dot.is-done {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 22%, transparent);
+}
+.is-conn-item.is-running i {
+  background: var(--green);
+}
+.is-conn-item.is-closed {
+  opacity: 0.6;
+}
+.is-conn-item.is-openable {
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.18s var(--soft), opacity 0.18s var(--soft);
+}
+.is-conn-item.is-openable:hover {
+  background: var(--hover);
+  opacity: 1;
+}
+.is-conn-item.is-ready i {
+  background: #6d7bff;
 }

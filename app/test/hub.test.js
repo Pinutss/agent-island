@@ -85,3 +85,14 @@ test('a session update merges into what the hub has, and may set its own silence
   assert.equal(s.isStale, false)
   hub.close()
 })
+
+test('remembers when each agent last spoke, even after its session ended', async () => {
+  const { hub, call } = await start()
+  await call('/v1/session', { method: 'POST', body: { sessionId: 'c1', project: 'app' } })
+  await call('/v1/session', { method: 'POST', body: { sessionId: 'grok:g1', source: 'grok', project: 'api' } })
+  await call('/v1/session/end', { method: 'POST', body: { sessionId: 'grok:g1' } })
+  const { heard, sessions } = hub.snapshot()
+  assert.deepEqual(Object.keys(heard).sort(), ['claude-code', 'grok'])
+  assert.equal(sessions.length, 1)
+  hub.close()
+})
